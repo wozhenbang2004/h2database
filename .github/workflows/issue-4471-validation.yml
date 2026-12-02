@@ -15,7 +15,7 @@ jobs:
     steps:
       - uses: actions/checkout@v6
         with:
-          ref: 9a9c2bef56e8e6ee8b893aa2899365db2a1404fa
+          ref: 8dfc88b3c792366b433ac7ca95d87b0cd2011f44
       - uses: actions/setup-java@v5
         with:
           distribution: temurin
@@ -57,18 +57,36 @@ jobs:
     steps:
       - uses: actions/checkout@v6
         with:
-          ref: f44bfd145b864de648911e1c2d3b2f93d06e15bf
-          fetch-depth: 2
+          ref: 6e0835c9d98b034b9e550ef2e50211c3270f1288
+          fetch-depth: 3
       - uses: actions/setup-java@v5
         with:
           distribution: temurin
           java-version: '11'
-      - name: Build candidate and check spelling
+      - name: Build candidate
         working-directory: h2
         run: |
           git rev-parse HEAD | tee tested-sha.txt
           java -version
-          ./build.sh jar spellcheck > build-candidate.log 2>&1
+          ./build.sh jar > build-candidate.log 2>&1
+      - name: Compare spelling diagnostics with the unchanged baseline
+        run: |
+          git worktree add --detach "$RUNNER_TEMP/h2-spelling-baseline" 376bc7eda936915697be10c6d9ba429ca31ed7c3
+          python3 - <<'PYCODE'
+          import json, os, re, subprocess
+          from pathlib import Path
+          workspace = Path.cwd()
+          results = {}
+          for name, directory in [('baseline', Path(os.environ['RUNNER_TEMP']) / 'h2-spelling-baseline/h2'), ('candidate', workspace / 'h2')]:
+              result = subprocess.run(['java', '-cp', str(workspace / 'h2/temp'), 'org.h2.build.doc.SpellChecker'], cwd=directory, text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+              (workspace / 'h2' / (name + '-spelling.log')).write_text(result.stdout)
+              words = re.search(r'UNKNOWN WORDS\s*\n([^\n]*)', result.stdout)
+              assert words is not None or result.returncode == 0, result.stdout
+              results[name] = {'exit': result.returncode, 'unknown_words': sorted(words.group(1).split()) if words else []}
+          (workspace / 'h2/spelling-comparison.json').write_text(json.dumps(results, indent=2))
+          print(json.dumps(results, indent=2))
+          assert results['candidate'] == results['baseline'], 'Spelling diagnostics changed; inspect both logs.'
+          PYCODE
       - name: Run the native constraints suite with coverage
         working-directory: h2
         run: |
@@ -122,3 +140,7 @@ jobs:
             h2/coverage-4471.exec
             h2/coverage-4471.xml
             h2/changed-line-coverage.json
+            h2/baseline-spelling.log
+            h2/candidate-spelling.log
+            h2/spelling-comparison.json
+

@@ -1,0 +1,41 @@
+name: Full referential action validation
+
+on:
+  push:
+    branches: [ci/h2-4471-validation-20261202]
+    paths: [.github/workflows/issue-4471-full-validation.yml]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  full-test-java-11:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 270
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: bc41faf62c3e9979f517cd83c33938e4a561b421
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '11'
+      - name: Run the default repository test configuration
+        working-directory: h2
+        env:
+          JAVA_OPTS: -Xmx512m
+        run: |
+          git rev-parse HEAD | tee tested-sha.txt
+          java -version 2>&1 | tee java-version.txt
+          set -o pipefail
+          ./build.sh jar test 2>&1 | tee full-test.log
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: h2-4471-full-java11-attempt-${{ github.run_attempt }}
+          path: |
+            h2/tested-sha.txt
+            h2/java-version.txt
+            h2/full-test.log
+            h2/docs/html/testOutput.html

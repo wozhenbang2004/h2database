@@ -335,6 +335,15 @@ public class AlterTableAlterColumn extends CommandWithColumns {
         if (table.isTemporary()) {
             throw DbException.getUnsupportedException("TEMP TABLE");
         }
+        session.retainTableLock(table);
+        try {
+            rebuildTable(table, sequences, createConstraints);
+        } finally {
+            session.releaseRetainedTableLock(table);
+        }
+    }
+
+    private void rebuildTable(Table table, ArrayList<Sequence> sequences, boolean createConstraints) {
         Database db = getDatabase();
         String baseName = table.getName();
         String tempName = db.getTempTableName(baseName, session);

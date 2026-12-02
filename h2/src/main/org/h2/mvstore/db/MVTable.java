@@ -208,6 +208,9 @@ public class MVTable extends TableBase {
         while (true) {
             // if I'm the next one in the queue
             if (waitingSessions.getFirst() == session && lockExclusiveSession == null) {
+                if (!isValid()) {
+                    throw DbException.get(ErrorCode.CONCURRENT_UPDATE_1, getName());
+                }
                 if (doLock2(session, lockType)) {
                     return;
                 }

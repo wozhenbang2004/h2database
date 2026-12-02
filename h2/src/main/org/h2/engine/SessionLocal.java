@@ -133,6 +133,8 @@ public final class SessionLocal extends Session implements TransactionStore.Roll
      */
     private static final ThreadLocal<Session> THREAD_LOCAL_SESSION = new ThreadLocal<>();
 
+    private ArrayList<Table> retainedLocks;
+
     static Session getThreadLocalSession() {
         Session session = THREAD_LOCAL_SESSION.get();
         if (session == null) {
@@ -1021,15 +1023,47 @@ public final class SessionLocal extends Session implements TransactionStore.Roll
     }
 
 
+    /**
+     * Keep the lock on a table being rebuilt across the DDL statements used to
+     * copy its structure and contents.
+     *
+     * @param table table being rebuilt
+     */
+    public void retainTableLock(Table table) {
+        if (retainedLocks == null) {
+            retainedLocks = Utils.newSmallArrayList();
+        }
+        retainedLocks.add(table);
+    }
+
+    /**
+     * Release the rebuild lock when the table was replaced or copying failed.
+     *
+     * @param table table whose rebuild has finished
+     */
+    public void releaseRetainedTableLock(Table table) {
+        retainedLocks.remove(table);
+        if (!retainedLocks.contains(table) && locks.remove(table)) {
+            table.unlock(this);
+        }
+        if (retainedLocks.isEmpty()) {
+            retainedLocks = null;
+        }
+    }
+
     private void unlockAll() {
         if (!locks.isEmpty()) {
             Table[] array = locks.toArray(new Table[0]);
             for (Table t : array) {
-                if (t != null) {
+                if (t != null && (retainedLocks == null || !retainedLocks.contains(t))) {
                     t.unlock(this);
                 }
             }
-            locks.clear();
+            if (retainedLocks == null) {
+                locks.clear();
+            } else {
+                locks.retainAll(retainedLocks);
+            }
         }
         Database.unlockMetaDebug(this);
         savepoints = null;

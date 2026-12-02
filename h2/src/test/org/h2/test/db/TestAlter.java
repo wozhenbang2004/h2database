@@ -11,12 +11,18 @@ import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.sql.Statement;
 import java.util.Collection;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.TimeUnit;
 
 import org.h2.api.ErrorCode;
 import org.h2.engine.Session;
 import org.h2.engine.SessionLocal;
 import org.h2.jdbc.JdbcConnection;
 import org.h2.schema.Sequence;
+import org.h2.table.Table;
 import org.h2.test.TestBase;
 import org.h2.test.TestDb;
 
@@ -24,6 +30,9 @@ import org.h2.test.TestDb;
  * Test ALTER statements.
  */
 public class TestAlter extends TestDb {
+
+    private static CountDownLatch copying;
+    private static CountDownLatch continueCopy;
 
     private Connection conn;
     private Statement stat;
@@ -42,6 +51,7 @@ public class TestAlter extends TestDb {
         deleteDb(getTestName());
         conn = getConnection(getTestName());
         stat = conn.createStatement();
+        testInsertDuringTableRebuild();
         testAlterTableRenameConstraint();
         testAlterTableDropColumnWithReferences();
         testAlterTableDropMultipleColumns();
@@ -55,6 +65,59 @@ public class TestAlter extends TestDb {
         testAlterTableAddMultipleColumnsAfter();
         conn.close();
         deleteDb(getTestName());
+    }
+
+    /**
+     * Pause the row copy while another connection tries to insert a row.
+     *
+     * @return the default column value
+     * @throws InterruptedException on interruption
+     */
+    public static int pauseCopy() throws InterruptedException {
+        copying.countDown();
+        if (!continueCopy.await(10, TimeUnit.SECONDS)) {
+            throw new AssertionError("ALTER TABLE is still waiting");
+        }
+        return 7;
+    }
+
+    private void testInsertDuringTableRebuild() throws Exception {
+        if (!(((JdbcConnection) conn).getSession() instanceof SessionLocal)) {
+            return;
+        }
+        copying = new CountDownLatch(1);
+        continueCopy = new CountDownLatch(1);
+        ExecutorService pool = Executors.newFixedThreadPool(2);
+        try (Connection writer = getConnection(getTestName()); Statement insert = writer.createStatement()) {
+            stat.execute("CREATE TABLE REBUILD(ID INT PRIMARY KEY)");
+            stat.execute("INSERT INTO REBUILD VALUES(1)");
+            stat.execute("CREATE ALIAS HOLD_COPY FOR '" + getClass().getName() + ".pauseCopy'");
+            SessionLocal session = (SessionLocal) ((JdbcConnection) writer).getSession();
+            Table table = session.getDatabase().getMainSchema().getTableOrView(session, "REBUILD");
+            insert.execute("SET LOCK_TIMEOUT 10000");
+            Future<?> alter = pool.submit(() -> stat.executeUpdate("ALTER TABLE REBUILD ADD V INT DEFAULT HOLD_COPY()"));
+            assertTrue(copying.await(10, TimeUnit.SECONDS));
+            Future<Integer> write = pool.submit(() -> insert.executeUpdate("INSERT INTO REBUILD(ID) VALUES(2)"));
+            long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(10);
+            while (!write.isDone()) {
+                synchronized (table) {
+                    if (session.getWaitForLock() == table) {
+                        break;
+                    }
+                }
+                assertTrue(System.nanoTime() - deadline < 0);
+                Thread.yield();
+            }
+            continueCopy.countDown();
+            alter.get(10, TimeUnit.SECONDS);
+            assertEquals(1, write.get(10, TimeUnit.SECONDS).intValue());
+            assertResult("2", stat, "SELECT COUNT(*) FROM REBUILD WHERE V = 7");
+            stat.execute("DROP TABLE REBUILD");
+            stat.execute("DROP ALIAS HOLD_COPY");
+        } finally {
+            continueCopy.countDown();
+            pool.shutdownNow();
+        }
     }
 
     private void testAlterTableDropColumnWithReferences() throws SQLException {

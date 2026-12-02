@@ -1,0 +1,1 @@
+Fork-only CI marker. The H2 source and tests are unchanged from validation snapshot 5656bd2c. Do not include this file in any upstream pull request.

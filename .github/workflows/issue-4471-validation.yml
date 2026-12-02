@@ -1,0 +1,124 @@
+name: Verify referential action snapshots
+
+on:
+  push:
+    branches: [ci/h2-4471-validation-20261202]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  baseline:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: 9a9c2bef56e8e6ee8b893aa2899365db2a1404fa
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '11'
+      - name: Build the test-only baseline
+        working-directory: h2
+        run: |
+          git rev-parse HEAD | tee tested-sha.txt
+          java -version
+          ./build.sh jar > build-baseline.log 2>&1
+      - name: Check the expected regression
+        working-directory: h2
+        run: |
+          set +e
+          java -ea -Xmx512m -cp 'src/java9/precompiled:src/java10/precompiled:temp:bin:ext/*' org.h2.test.db.TestTriggersConstraints > baseline-regression.log 2>&1
+          result=$?
+          set -e
+          cat baseline-regression.log
+          test "$result" -ne 0
+          python3 - <<'PY'
+          from pathlib import Path
+          log = Path('baseline-regression.log').read_text()
+          assert 'testSelfReferentialUpdate' in log, log
+          assert '{{21}{null}}' in log and '{{11}{null}}' in log, log
+          print('The unchanged production code reproduced the double update.')
+          PY
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: h2-4471-baseline-attempt-${{ github.run_attempt }}
+          path: |
+            h2/tested-sha.txt
+            h2/build-baseline.log
+            h2/baseline-regression.log
+
+  candidate-coverage:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: f44bfd145b864de648911e1c2d3b2f93d06e15bf
+          fetch-depth: 2
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '11'
+      - name: Build candidate and check spelling
+        working-directory: h2
+        run: |
+          git rev-parse HEAD | tee tested-sha.txt
+          java -version
+          ./build.sh jar spellcheck > build-candidate.log 2>&1
+      - name: Run the native constraints suite with coverage
+        working-directory: h2
+        run: |
+          curl --fail --retry 3 --retry-delay 5 -L https://repo.maven.apache.org/maven2/org/jacoco/org.jacoco.agent/0.8.10/org.jacoco.agent-0.8.10-runtime.jar -o /tmp/h2-jacoco-agent.jar
+          curl --fail --retry 3 --retry-delay 5 -L https://repo.maven.apache.org/maven2/org/jacoco/org.jacoco.cli/0.8.10/org.jacoco.cli-0.8.10-nodeps.jar -o /tmp/h2-jacoco-cli.jar
+          java -ea -Xmx512m -javaagent:/tmp/h2-jacoco-agent.jar=destfile=coverage-4471.exec -cp 'src/java9/precompiled:src/java10/precompiled:temp:bin:ext/*' org.h2.test.db.TestTriggersConstraints > candidate-regression.log 2>&1
+          java -jar /tmp/h2-jacoco-cli.jar report coverage-4471.exec --classfiles temp/org/h2/mvstore/tx --classfiles temp/org/h2/engine --classfiles temp/org/h2/constraint --sourcefiles src/main --xml coverage-4471.xml
+      - name: Check coverage of changed executable lines
+        run: |
+          python3 - <<'PY'
+          import re, subprocess, xml.etree.ElementTree as ET, json
+          from pathlib import Path
+          diff = subprocess.check_output(['git','diff','--unified=0','376bc7eda936915697be10c6d9ba429ca31ed7c3','HEAD','--','h2/src/main'],text=True)
+          changed = {}
+          path = None
+          for line in diff.splitlines():
+              if line.startswith('+++ b/'):
+                  path = line[6:].removeprefix('h2/src/main/')
+              elif line.startswith('@@'):
+                  m = re.search(r'\+(\d+)(?:,(\d+))? @@', line)
+                  if m:
+                      start, count = int(m[1]), int(m[2] or '1')
+                      changed.setdefault(path,set()).update(range(start,start+count))
+          covered, executable, missing = 0, 0, []
+          root = ET.parse('h2/coverage-4471.xml').getroot()
+          for package in root.findall('package'):
+              for source in package.findall('sourcefile'):
+                  name = package.attrib['name'] + '/' + source.attrib['name']
+                  for line in source.findall('line'):
+                      number = int(line.attrib['nr'])
+                      if number in changed.get(name,set()):
+                          executable += 1
+                          if int(line.attrib['ci']) > 0:
+                              covered += 1
+                          else:
+                              missing.append(name + ':' + str(number))
+          result = {'covered_changed_lines':covered,'executable_changed_lines':executable,'uncovered':missing}
+          Path('h2/changed-line-coverage.json').write_text(json.dumps(result,indent=2))
+          print(result)
+          assert executable > 0
+          assert covered / executable >= 0.90
+          PY
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: h2-4471-candidate-coverage-attempt-${{ github.run_attempt }}
+          path: |
+            h2/tested-sha.txt
+            h2/build-candidate.log
+            h2/candidate-regression.log
+            h2/coverage-4471.exec
+            h2/coverage-4471.xml
+            h2/changed-line-coverage.json

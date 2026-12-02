@@ -1,0 +1,60 @@
+name: Diagnose default H2 test failures
+
+on:
+  push:
+    branches: [ci/h2-4471-default-diagnosis-20261202]
+    paths:
+      - .github/workflows/issue-4471-default-diagnosis.yml
+      - .github/validation/default-failure-diagnosis.py
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  compare:
+    name: default-failures-${{ matrix.variant }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - variant: baseline
+            ref: 376bc7eda936915697be10c6d9ba429ca31ed7c3
+          - variant: candidate
+            ref: bc41faf62c3e9979f517cd83c33938e4a561b421
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          path: validation
+      - uses: actions/checkout@v6
+        with:
+          ref: ${{ matrix.ref }}
+          path: source
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '11'
+      - name: Build the exact source revision
+        working-directory: source/h2
+        env:
+          JAVA_OPTS: -Xmx512m
+        run: |
+          git rev-parse HEAD | tee tested-sha.txt
+          java -version 2>&1 | tee java-version.txt
+          ./build.sh jar > diagnosis-build.log 2>&1
+      - name: Run unchanged native tests with their failing configurations
+        working-directory: source/h2
+        run: python3 ../../validation/.github/validation/default-failure-diagnosis.py
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: h2-4471-default-diagnosis-${{ matrix.variant }}-attempt-${{ github.run_attempt }}
+          path: |
+            source/h2/tested-sha.txt
+            source/h2/java-version.txt
+            source/h2/diagnosis-build.log
+            source/h2/default-failure-diagnosis/*.log
+            source/h2/default-failure-diagnosis/*.json
+            source/h2/default-failure-diagnosis/*.java

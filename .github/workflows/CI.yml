@@ -2,7 +2,7 @@ name: CI
 
 on:
   push:
-    branches-ignore: [ci/h2-4471-validation-20261202]
+    branches-ignore: [ci/h2-4471-validation-20261202, ci/h2-4471-default-diagnosis-20261202]
   pull_request:
 
 permissions:

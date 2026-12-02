@@ -15,7 +15,7 @@ jobs:
     steps:
       - uses: actions/checkout@v6
         with:
-          ref: 8dfc88b3c792366b433ac7ca95d87b0cd2011f44
+          ref: ad3fd1e506e17fbf87bcbd308720b3350513c2b9
       - uses: actions/setup-java@v5
         with:
           distribution: temurin
@@ -57,8 +57,8 @@ jobs:
     steps:
       - uses: actions/checkout@v6
         with:
-          ref: 6e0835c9d98b034b9e550ef2e50211c3270f1288
-          fetch-depth: 3
+          ref: bc41faf62c3e9979f517cd83c33938e4a561b421
+          fetch-depth: 4
       - uses: actions/setup-java@v5
         with:
           distribution: temurin

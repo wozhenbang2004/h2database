@@ -1,5 +1,8 @@
 name: Diagnose default H2 test failures
 
+# Keep the original default run as the whole-suite result.
+# This workflow compares only its observed failures on both source revisions.
+
 on:
   push:
     branches: [ci/h2-4471-default-diagnosis-20261202]

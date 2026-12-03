@@ -1,0 +1,41 @@
+name: Compare ordinary referential controls
+
+on:
+  push:
+    branches: [ci/h2-4471-normal-controls-20261203]
+
+permissions:
+  contents: read
+
+jobs:
+  controls:
+    name: Paired controls on Java ${{ matrix.java }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        java: ['11', '17']
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/checkout@v6
+        with:
+          ref: 1cc533e6fa74c734e73f1c05ee01ab04c3878eb3
+          path: baseline
+      - uses: actions/checkout@v6
+        with:
+          ref: 1b8e3ad5e4bbf73b021549e1135de711984eee23
+          path: candidate
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: ${{ matrix.java }}
+      - name: Build and compare ordinary controls
+        run: python3 .github/h2-4471-normal/verify.py 1cc533e6fa74c734e73f1c05ee01ab04c3878eb3 1b8e3ad5e4bbf73b021549e1135de711984eee23
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: h2-4471-normal-java-${{ matrix.java }}-attempt-${{ github.run_attempt }}
+          path: |
+            normal-controls-evidence
+            .github/h2-4471-normal

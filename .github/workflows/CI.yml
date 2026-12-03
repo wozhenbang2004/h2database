@@ -1,6 +1,9 @@
 name: CI
 
-on: [push, pull_request]
+on:
+  push:
+    branches-ignore: [ci/h2-4471-normal-controls-20261203]
+  pull_request:
 
 permissions:
   contents: read #  to fetch code (actions/checkout)

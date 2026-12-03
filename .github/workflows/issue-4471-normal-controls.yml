@@ -1,4 +1,4 @@
-name: Compare ordinary referential controls
+name: Check referential actions and normal LOB close
 
 on:
   push:
@@ -9,7 +9,7 @@ permissions:
 
 jobs:
   controls:
-    name: Paired controls on Java ${{ matrix.java }}
+    name: Referential actions and LOB on Java ${{ matrix.java }}
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     strategy:
@@ -26,12 +26,23 @@ jobs:
         with:
           ref: 1b8e3ad5e4bbf73b021549e1135de711984eee23
           path: candidate
+      - uses: actions/checkout@v6
+        if: matrix.java == '17'
+        with:
+          ref: bc41faf62c3e9979f517cd83c33938e4a561b421
+          path: anchor
       - uses: actions/setup-java@v5
         with:
           distribution: temurin
           java-version: ${{ matrix.java }}
-      - name: Build and compare ordinary controls
+      - name: Build and check referential actions and normal LOB close
         run: python3 .github/h2-4471-normal/verify.py 1cc533e6fa74c734e73f1c05ee01ab04c3878eb3 1b8e3ad5e4bbf73b021549e1135de711984eee23
+      - name: Fetch pinned Checkstyle release
+        if: always() && matrix.java == '17'
+        run: curl --fail --location --retry 3 --output checkstyle-10.21.4-all.jar https://github.com/checkstyle/checkstyle/releases/download/checkstyle-10.21.4/checkstyle-10.21.4-all.jar
+      - name: Check new test source with native checkers
+        if: always() && matrix.java == '17'
+        run: python3 .github/h2-4471-normal/verify-static.py
       - uses: actions/upload-artifact@v4
         if: always()
         with:
